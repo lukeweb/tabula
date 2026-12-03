@@ -21,6 +21,11 @@ type Parser struct {
 	data []byte
 	pos  int
 	ops  []Operation
+
+	// operandStack holds operands until the operator that uses them is read.
+	// It belongs to the parser, so parsers can run concurrently and a failed
+	// parse leaves nothing behind for the next one.
+	operandStack []core.Object
 }
 
 // NewParser creates a new content stream parser for the given data.
@@ -51,9 +56,6 @@ func (p *Parser) Parse() ([]Operation, error) {
 	return p.ops, nil
 }
 
-// operandStack temporarily holds operands until we hit an operator
-var operandStack []core.Object
-
 // parseNext parses the next token, which is either an operand (pushed onto the
 // stack) or an operator (which consumes the operand stack and creates an Operation).
 func (p *Parser) parseNext() error {
@@ -67,8 +69,9 @@ func (p *Parser) parseNext() error {
 
 	c := p.data[p.pos]
 
-	// Check for potential operator (starts with letter)
-	if isLetter(c) {
+	// Check for potential operator: a letter, or one of the text-showing
+	// operators ' and "
+	if isLetter(c) || c == '\'' || c == '"' {
 		return p.parseOperator()
 	}
 
@@ -78,7 +81,7 @@ func (p *Parser) parseNext() error {
 		return fmt.Errorf("at position %d: %w", start, err)
 	}
 
-	operandStack = append(operandStack, operand)
+	p.operandStack = append(p.operandStack, operand)
 	return nil
 }
 
@@ -107,14 +110,14 @@ func (p *Parser) parseOperator() error {
 	// Create operation with current operand stack
 	operation := Operation{
 		Operator: operator,
-		Operands: make([]core.Object, len(operandStack)),
+		Operands: make([]core.Object, len(p.operandStack)),
 	}
-	copy(operation.Operands, operandStack)
+	copy(operation.Operands, p.operandStack)
 
 	p.ops = append(p.ops, operation)
 
 	// Clear operand stack
-	operandStack = nil
+	p.operandStack = nil
 
 	return nil
 }

@@ -1,7 +1,10 @@
 package contentstream
 
 import (
+	"fmt"
+	"reflect"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/tsawler/tabula/core"
@@ -1142,5 +1145,82 @@ ET`)
 	for i := 0; i < b.N; i++ {
 		parser := NewParser(input)
 		_, _ = parser.Parse()
+	}
+}
+
+// TestParseTextShowingQuoteOperators tests parsing text showing quote operators.
+func TestParseTextShowingQuoteOperators(t *testing.T) {
+	tests := []struct {
+		name      string
+		input     string
+		operators []string
+		operands  [][]core.Object
+	}{
+		{"single quote", "(hello)'", []string{"'"}, [][]core.Object{{core.String("hello")}}},
+		{"double quote", "1 2 (hello) \"", []string{"\""}, [][]core.Object{{core.Int(1), core.Int(2), core.String("hello")}}},
+		{"double quote without whitespace", "(a)\"", []string{"\""}, [][]core.Object{{core.String("a")}}},
+		{"quote followed by operator", "(a) ' (b) Tj", []string{"'", "Tj"}, [][]core.Object{{core.String("a")}, {core.String("b")}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ops, err := NewParser([]byte(tt.input)).Parse()
+			if err != nil {
+				t.Fatalf("Parse failed: %v", err)
+			}
+			if len(ops) != len(tt.operators) {
+				t.Fatalf("got %d operators, want %d: %#v", len(ops), len(tt.operators), ops)
+			}
+			for i, op := range ops {
+				if op.Operator != tt.operators[i] || !reflect.DeepEqual(op.Operands, tt.operands[i]) {
+					t.Errorf("operator %d = %#v, want %q with operands %#v", i, op, tt.operators[i], tt.operands[i])
+				}
+			}
+		})
+	}
+}
+
+// TestParseFailureDoesNotLeakOperands tests that a failed parse leaves no operand state behind.
+func TestParseFailureDoesNotLeakOperands(t *testing.T) {
+	if _, err := NewParser([]byte("42 @")).Parse(); err == nil {
+		t.Fatal("expected malformed content stream to fail")
+	}
+	ops, err := NewParser([]byte("q")).Parse()
+	if err != nil {
+		t.Fatalf("Parse failed: %v", err)
+	}
+	if len(ops) != 1 || len(ops[0].Operands) != 0 {
+		t.Fatalf("unexpected operands after failed parse: %#v", ops)
+	}
+}
+
+// TestParsersHaveIndependentOperands tests that parser instances do not share operands.
+func TestParsersHaveIndependentOperands(t *testing.T) {
+	const count = 64
+	var wg sync.WaitGroup
+	errCh := make(chan string, count)
+	for i := 0; i < count; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			input := []byte(fmt.Sprintf("%d Tj", i))
+			ops, err := NewParser(input).Parse()
+			if err != nil {
+				errCh <- err.Error()
+				return
+			}
+			if len(ops) != 1 || len(ops[0].Operands) != 1 {
+				errCh <- fmt.Sprintf("parser %d got %#v", i, ops)
+				return
+			}
+			got, ok := ops[0].Operands[0].(core.Int)
+			if !ok || int(got) != i {
+				errCh <- fmt.Sprintf("parser %d got operand %v", i, ops[0].Operands[0])
+			}
+		}(i)
+	}
+	wg.Wait()
+	close(errCh)
+	for err := range errCh {
+		t.Error(err)
 	}
 }
