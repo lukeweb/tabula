@@ -1181,6 +1181,7 @@ func splitIntoSentences(text string) []string {
 	var current strings.Builder
 
 	runes := []rune(text)
+	start := 0 // index of the first rune of the current sentence
 	for i := 0; i < len(runes); i++ {
 		r := runes[i]
 		current.WriteRune(r)
@@ -1196,15 +1197,11 @@ func splitIntoSentences(text string) []string {
 				}
 			}
 
-			// Skip if preceded by single capital letter (abbreviation like "Mr.")
-			if i > 0 && current.Len() > 1 {
-				str := current.String()
-				if len(str) >= 2 {
-					prevChar := rune(str[len(str)-2])
-					if unicode.IsUpper(prevChar) && (i < 2 || unicode.IsSpace(rune(str[len(str)-3]))) {
-						continue
-					}
-				}
+			// Skip if preceded by a single capital letter (an initial like "J."),
+			// which either starts the sentence or follows a space
+			if i > start && unicode.IsUpper(runes[i-1]) &&
+				(i-1 == start || unicode.IsSpace(runes[i-2])) {
+				continue
 			}
 
 			// This looks like a sentence end
@@ -1213,6 +1210,7 @@ func splitIntoSentences(text string) []string {
 				sentences = append(sentences, sentence)
 			}
 			current.Reset()
+			start = i + 1
 		}
 	}
 

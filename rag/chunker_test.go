@@ -383,24 +383,57 @@ func TestSplitIntoSentences(t *testing.T) {
 	tests := []struct {
 		name string
 		text string
-		want int
+		want []string
 	}{
-		{"empty", "", 0},
-		{"single sentence", "Hello world.", 1},
-		{"two sentences", "Hello world. How are you?", 2},
-		{"three sentences", "First. Second. Third.", 3},
-		{"with exclamation", "Hello! How are you?", 2},
-		{"with question", "What is this? I don't know.", 2},
-		{"no ending punctuation", "Hello world", 1},
+		{"empty", "", nil},
+		{"single sentence", "Hello world.", []string{"Hello world."}},
+		{"two sentences", "Hello world. How are you?", []string{"Hello world.", "How are you?"}},
+		{"three sentences", "First. Second. Third.", []string{"First.", "Second.", "Third."}},
+		{"with exclamation", "Hello! How are you?", []string{"Hello!", "How are you?"}},
+		{"with question", "What is this? I don't know.", []string{"What is this?", "I don't know."}},
+		{"no ending punctuation", "Hello world", []string{"Hello world"}},
+		{"surname initials", "Roku.W. Kowalski", []string{"Roku.", "W. Kowalski"}},
+		{"numbered initial", "1.A.", []string{"1.", "A."}},
+		{"unicode initial", "Ł. Nowak", []string{"Ł. Nowak"}},
+		{"initial in sentence", "Meet J. Kowalski today. Then go.", []string{"Meet J. Kowalski today.", "Then go."}},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			sentences := splitIntoSentences(tt.text)
-			if len(sentences) != tt.want {
-				t.Errorf("splitIntoSentences(%q) got %d sentences, want %d: %v", tt.text, len(sentences), tt.want, sentences)
+			if strings.Join(sentences, "\x00") != strings.Join(tt.want, "\x00") {
+				t.Errorf("splitIntoSentences(%q) = %q, want %q", tt.text, sentences, tt.want)
 			}
 		})
+	}
+}
+
+func TestChunkerSplitsLongParagraphWithInitials(t *testing.T) {
+	config := DefaultChunkerConfig()
+	config.MaxChunkSize = 40
+	config.MinChunkSize = 1
+	config.TargetChunkSize = 20
+	chunker := NewChunkerWithConfig(config)
+	text := "Roku.W. Kowalski went home. " + strings.Repeat("This is a longer sentence. ", 5)
+	doc := createTestDocument([]testSection{{paragraphs: []string{text}}})
+	result, err := chunker.Chunk(doc)
+	if err != nil {
+		t.Fatalf("Chunk failed: %v", err)
+	}
+	if len(result.Chunks) < 2 {
+		t.Fatalf("expected long paragraph to split into multiple chunks, got %d", len(result.Chunks))
+	}
+	var chunks []string
+	for _, chunk := range result.Chunks {
+		chunks = append(chunks, chunk.Text)
+	}
+	joined := strings.Join(chunks, " ")
+	if !strings.Contains(joined, "W. Kowalski went home.") {
+		t.Errorf("chunk texts lost initial sentence: %q", joined)
+	}
+	sentence := "This is a longer sentence."
+	if got := strings.Count(joined, sentence); got != 5 {
+		t.Errorf("chunk texts contain %d repeated sentences, want 5: %q", got, joined)
 	}
 }
 
